@@ -12,3 +12,4 @@
 - [Capacitor IAP redemption](capacitor-iap-redemption.md) — v13 has no store.redeem(); use adapter.presentCodeRedemptionSheet()+approved listener; verifiedReceipts always empty; gate entitlement on expiresAt>now.
 - [Username case-insensitivity](username-case-insensitive.md) — enforced in app code AND by partial functional unique index users_username_lower_active_unique on LOWER(username) WHERE active.
 - [Lockfile firewall URLs](lockfile-firewall-urls.md) — Mac Mini npm install fails ENOTFOUND; package-lock has package-firewall.replit.local URLs for new deps; rewrite to registry.npmjs.org.
+- [Expired Stripe claim](stripe-sandbox-claim.md) — recreating the application integration resolved a stuck expired claim; live-account authorization remains a separate step.
