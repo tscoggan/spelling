@@ -17,7 +17,7 @@
  */
 
 import { isNativePlatform, isAndroid } from '@/lib/platform';
-import { apiRequest } from '@/lib/queryClient';
+import { apiRequest, queryClient } from '@/lib/queryClient';
 
 // ── Product IDs (must match App Store Connect exactly) ───────────────────────
 export const IAP_PRODUCTS = {
@@ -47,6 +47,17 @@ function getStore(): any | null {
 
 let _initialized = false;
 let _purchaseInProgress = false;
+
+// Receipt validation updates both the family subscription and the authenticated
+// user on the server. Invalidate by prefix so every mounted account view (not
+// just one user-id-shaped key) observes launch, purchase, restore, and redeem
+// activations immediately.
+async function invalidateAccountQueries(): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['/api/family/account'] }),
+    queryClient.invalidateQueries({ queryKey: ['/api/user'] }),
+  ]);
+}
 
 // Build the server validation request for a transaction based on the platform.
 // Apple sends the base64 App Store receipt; Google Play sends the purchase
@@ -205,6 +216,7 @@ export async function purchaseIAP(productId: IAPProductId): Promise<void> {
             throw new Error('The store receipt does not contain an active subscription.');
           }
           await transaction.finish();
+           await invalidateAccountQueries();
           settle(resolve);
         } catch (err) {
           // Keep unsuccessful transactions unfinished for restore/launch retry.
@@ -306,10 +318,13 @@ function ensureGlobalApprovedHandler(store: any): void {
       const resp = await apiRequest('POST', payload.endpoint, payload.body);
       const body = await resp.json().catch(() => ({} as any));
       await transaction.finish();
-      if (body?.active && _pendingActivation) {
-        const cb = _pendingActivation;
-        _pendingActivation = null;
-        cb(true);
+      if (body?.active) {
+        await invalidateAccountQueries();
+        if (_pendingActivation) {
+          const cb = _pendingActivation;
+          _pendingActivation = null;
+          cb(true);
+        }
       }
     } catch {
       // Validation failed (network/server). Leave the transaction UNFINISHED so

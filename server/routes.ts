@@ -16,6 +16,7 @@ import { encrypt } from "./services/encryption";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
 import { AppleReceiptUnavailableError, fetchAppleReceipt } from "./services/appleReceiptTransport";
+import { appleSubscriptionDetails } from "./services/appleSubscriptionDetails";
 
 // ---------------------------------------------------------------------------
 // Metadata refresh job — DB-backed (persists across page navigations and
@@ -6225,13 +6226,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // marking the account "verified" without an active subscription.
       const active = result.expiresAt > new Date();
       if (active) {
-        await storage.updateFamilyAccount(family.id, {
-          vpcStatus: 'verified',
-          subscriptionExpiresAt: result.expiresAt,
-          lastPaymentMethod: 'apple_iap',
-          appleOriginalTransactionId: result.originalTransactionId,
-          autoRenew: result.autoRenewStatus === 1,
-        });
+        await storage.updateFamilyAccount(family.id, appleSubscriptionDetails(result));
 
         // Promote account type to family_parent if needed
         if (user.accountType !== 'family_parent') {
@@ -6294,12 +6289,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Only restore if the receipt is for a non-expired subscription
       if (result.expiresAt > new Date()) {
-        await storage.updateFamilyAccount(family.id, {
-          vpcStatus: 'verified',
-          subscriptionExpiresAt: result.expiresAt,
-          lastPaymentMethod: 'apple_iap',
-          appleOriginalTransactionId: result.originalTransactionId,
-        });
+        await storage.updateFamilyAccount(family.id, appleSubscriptionDetails(result));
+        if (user.accountType !== 'family_parent') {
+          await storage.updateUserAccountType(user.id, 'family_parent');
+        }
       }
 
       res.json({ success: true, active: result.expiresAt > new Date(), expiresAt: result.expiresAt });

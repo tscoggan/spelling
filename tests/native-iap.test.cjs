@@ -10,6 +10,7 @@ const code = transformSync(readFileSync('client/src/lib/native-iap.ts', 'utf8'),
 
 function setup({ orderError, throws, active = true, validationFails = false } = {}) {
   const listeners = new Set();
+  const invalidated = [];
   let orders = 0, validations = 0, finishes = 0;
   const store = {
     register() {}, error() {}, async initialize() {},
@@ -29,11 +30,16 @@ function setup({ orderError, throws, active = true, validationFails = false } = 
     } },
     require(name) {
       if (name.endsWith('/platform')) return { isNativePlatform: () => true, isAndroid: () => false };
-      if (name.endsWith('/queryClient')) return { apiRequest: async () => {
-        validations++;
-        if (validationFails) throw new Error('Validation unavailable');
-        return { ok: true, json: async () => ({ active }) };
-      } };
+      if (name.endsWith('/queryClient')) return {
+        queryClient: {
+          async invalidateQueries(options) { invalidated.push(options.queryKey); },
+        },
+        apiRequest: async () => {
+          validations++;
+          if (validationFails) throw new Error('Validation unavailable');
+          return { ok: true, json: async () => ({ active }) };
+        },
+      };
       throw new Error(`Unexpected import ${name}`);
     },
   };
@@ -41,6 +47,7 @@ function setup({ orderError, throws, active = true, validationFails = false } = 
   return {
     api: context.module.exports,
     counts: () => ({ orders, validations, finishes, listeners: listeners.size }),
+    invalidated: () => invalidated,
     async approve(id, receipt = true) {
       const transaction = {
         products: [{ id }], parentReceipt: receipt ? { appStoreReceipt: 'test-receipt' } : {},
@@ -51,6 +58,7 @@ function setup({ orderError, throws, active = true, validationFails = false } = 
   };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+const normalized = (value) => JSON.parse(JSON.stringify(value));
 
 for (const plan of ['MONTHLY', 'ANNUAL']) {
   test(`${plan}: filters transactions, validates once, finishes and removes listener`, async () => {
@@ -63,6 +71,7 @@ for (const plan of ['MONTHLY', 'ANNUAL']) {
     await Promise.all([s.approve(id), s.approve(id)]);
     await purchase;
     assert.deepEqual(s.counts(), { orders: 1, validations: 1, finishes: 1, listeners: 1 });
+    assert.deepEqual(normalized(s.invalidated()), [['/api/family/account'], ['/api/user']]);
   });
 }
 for (const [name, options, message] of [
@@ -102,4 +111,19 @@ test('concurrent purchase is blocked until the first completes', async () => {
   await s.approve(s.api.IAP_PRODUCTS.MONTHLY);
   await first;
   assert.equal(s.counts().orders, 1);
+});
+
+test('global launch/restore validation invalidates all account cache prefixes when active', async () => {
+  const s = setup();
+  await s.api.initializeIAP();
+  await s.approve(s.api.IAP_PRODUCTS.MONTHLY);
+  assert.deepEqual(s.counts(), { orders: 0, validations: 1, finishes: 1, listeners: 1 });
+  assert.deepEqual(normalized(s.invalidated()), [['/api/family/account'], ['/api/user']]);
+});
+
+test('global validation does not invalidate account caches for an inactive receipt', async () => {
+  const s = setup({ active: false });
+  await s.api.initializeIAP();
+  await s.approve(s.api.IAP_PRODUCTS.MONTHLY);
+  assert.deepEqual(s.invalidated(), []);
 });

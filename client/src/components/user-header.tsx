@@ -61,6 +61,12 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
+function formatPaymentMethod(method: string | null): string {
+  if (method === "apple_iap") return "Apple App Store";
+  if (method === "google_play") return "Google Play";
+  return method || "Not set";
+}
+
 export function UserHeader() {
   const { user, logoutMutation, isGuestMode } = useAuth();
   useGuestSession(); // Ensure guest session context is available
@@ -1869,7 +1875,7 @@ export function UserHeader() {
                         Payment Method
                       </span>
                       <span className="font-medium">
-                        {accountInfo.lastPaymentMethod || 'Not set'}
+                        {formatPaymentMethod(accountInfo.lastPaymentMethod)}
                       </span>
                     </div>
                     
@@ -1881,7 +1887,11 @@ export function UserHeader() {
                       <span className="font-medium">
                         {(() => {
                           const latest = accountInfo.paymentHistory[0];
-                          const amt = latest?.amount ?? accountInfo.subscriptionAmount;
+                          const isNativeIap = accountInfo.lastPaymentMethod === "apple_iap"
+                            || accountInfo.lastPaymentMethod === "google_play";
+                          const amt = isNativeIap
+                            ? accountInfo.subscriptionAmount ?? latest?.amount
+                            : latest?.amount ?? accountInfo.subscriptionAmount;
                           if (amt == null) return "—";
                           if (amt === 0) return "Free (promo)";
                           if (amt === 199) return "$1.99 / month";
@@ -1937,7 +1947,7 @@ export function UserHeader() {
                             {payment.status}
                           </Badge>
                           <span className="text-xs text-muted-foreground">
-                            {payment.paymentMethod}
+                            {formatPaymentMethod(payment.paymentMethod)}
                           </span>
                         </div>
                       </div>
