@@ -20,15 +20,25 @@ removed/changed in the v13 rewrite, so "the obvious call" silently fails on devi
   nativeData.receipt)`, validate server-side, then `transaction.finish()`.
 - Product id of an approved txn: `transaction.products[0].id`.
 
+## Purchase callbacks must match the installed plugin
+
+Use the installed v13 declarations rather than legacy examples when working on purchases.
+`when()` has global transaction callbacks, not product-scoped `productId()` or chained
+`cancelled()` / `error()` callbacks. Filter approved transactions explicitly and remove
+temporary callbacks with `off`. `order()` can resolve an error object instead of rejecting.
+
+**Why:** Legacy API calls can fail before the payment sheet opens even after App Store
+Connect configuration is complete. Metadata fixes alone do not establish purchase success.
+
+**How to apply:** Test resolved errors, cancellation, transaction filtering, and server
+activation before declaring a purchase flow fixed; confirm the final build on device.
+
 ## verifiedReceipts is a trap
 - `store.verifiedReceipts` proxies `store._validator.verifiedReceipts` and is **always
   empty unless `store.validator` is configured** (a server validator URL/callback). This
   app configures none, so any loop over `verifiedReceipts` returns nothing.
-- Consequence: the purchase path works (it uses `parentReceipt` from the approved
-  listener), but `restoreIAPPurchases()` (iterates `verifiedReceipts`) is **hollow** — it
-  returns true without actually restoring. Known follow-up: make a global approved handler
-  validate+finish any of our product ids even with no redemption pending; that fixes both
-  restore and the late-redemption (>timeout) stranding for offer codes.
+- Restore and late redemption must rely on approved transactions and server validation,
+  not on the presence of entries in `verifiedReceipts`.
 
 ## Server: valid != active
 - A receipt that passes Apple validation can still be **expired**. Always gate entitlement

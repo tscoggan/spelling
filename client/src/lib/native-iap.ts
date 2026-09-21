@@ -153,7 +153,10 @@ export function getIAPProducts(): IAPProduct[] {
 // ── Purchase a product ────────────────────────────────────────────────────────
 export async function purchaseIAP(productId: IAPProductId): Promise<void> {
   if (!isNativePlatform()) throw new Error('IAP is only available on device');
+  if (_purchaseInProgress) throw new Error('A purchase is already in progress');
 
+  _purchaseInProgress = true;
+  try {
   await initializeIAP();
   const store = getStore();
   if (!store) throw new Error('cordova-plugin-purchase not available');
@@ -167,31 +170,27 @@ export async function purchaseIAP(productId: IAPProductId): Promise<void> {
     );
   }
 
-  _purchaseInProgress = true;
-  return new Promise<void>((resolve, reject) => {
-    // The per-product listener below is never unregistered by the plugin, so a
-    // later restore could re-deliver this same transaction to it. Guard with a
-    // settled flag so a stale re-fire can't double-validate/double-finish.
+  await new Promise<void>((resolve, reject) => {
     let purchaseSettled = false;
+    let validating = false;
     const settle = (fn: () => void) => {
       if (purchaseSettled) return;
       purchaseSettled = true;
+      clearTimeout(timer);
+      store.off(onApproved);
       fn();
     };
 
-    // Listen for this specific product being approved
-    store
-      .when()
-      .productId(productId)
-      .approved(async (transaction: any) => {
-        if (purchaseSettled) return; // stale listener re-firing on a later restore
+    // v13 exposes global transaction callbacks, not when().productId(...).
+    const onApproved = async (transaction: any) => {
+        if (purchaseSettled || validating) return;
+        if (!transaction.products?.some((p: { id: string }) => p.id === productId)) return;
+        validating = true;
         try {
           // Extract the platform's purchase proof (Apple receipt / Google token)
           const payload = buildValidatePayload(transaction);
           if (!payload) {
-            await transaction.finish();
-            settle(() => reject(new Error('Could not extract purchase receipt')));
-            return;
+            throw new Error('Could not extract purchase receipt. Please try Restore purchases.');
           }
 
           // Validate server-side — activates the subscription in our DB
@@ -201,19 +200,38 @@ export async function purchaseIAP(productId: IAPProductId): Promise<void> {
             throw new Error(body.error ?? 'Server receipt validation failed');
           }
 
+          const body = await resp.json();
+          if (body.active !== true) {
+            throw new Error('The store receipt does not contain an active subscription.');
+          }
           await transaction.finish();
           settle(resolve);
         } catch (err) {
+          // Keep unsuccessful transactions unfinished for restore/launch retry.
           settle(() => reject(err));
         }
-      })
-      .cancelled(() => settle(() => reject(new Error('Purchase cancelled'))))
-      .error((err: any) => settle(() => reject(new Error(err?.message ?? 'Purchase failed'))));
+    };
 
-    product.offers[0].order().catch((err: any) => settle(() => reject(err)));
-  }).finally(() => {
-    _purchaseInProgress = false;
+    const timer = setTimeout(() => settle(() => reject(new Error(
+      'Purchase confirmation is taking longer than expected. If Apple approved payment, use Restore purchases.',
+    ))), 120000);
+    try {
+      store.when().approved(onApproved);
+      // v13 resolves order() with IError on cancellation/failure; it need not throw.
+      Promise.resolve(product.offers[0].order()).then((error: any) => {
+        if (!error) return; // Successful order still needs approval + server validation.
+        const message = error.code === window.CdvPurchase?.ErrorCode?.PAYMENT_CANCELLED
+          ? 'Purchase cancelled'
+          : error.message || 'Purchase failed';
+        settle(() => reject(new Error(message)));
+      }).catch((err: unknown) => settle(() => reject(err)));
+    } catch (err) {
+      settle(() => reject(err));
+    }
   });
+  } finally {
+    _purchaseInProgress = false;
+  }
 }
 
 // ── Restore previous purchases ────────────────────────────────────────────────
