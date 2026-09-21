@@ -15,6 +15,7 @@ import { AGREEMENT_VERSIONS, hashAgreementText, SCHOOL_CERTIFICATION_VERSION } f
 import { encrypt } from "./services/encryption";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
+import { AppleReceiptUnavailableError, fetchAppleReceipt } from "./services/appleReceiptTransport";
 
 // ---------------------------------------------------------------------------
 // Metadata refresh job — DB-backed (persists across page navigations and
@@ -6156,20 +6157,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       'exclude-old-transactions': true,
     });
 
-    const tryUrl = async (url: string) => {
-      const r = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-      });
-      return r.json() as Promise<any>;
-    };
-
-    let result = await tryUrl('https://buy.itunes.apple.com/verifyReceipt');
-    // status 21007 = sandbox receipt sent to production → retry sandbox
-    if (result.status === 21007) {
-      result = await tryUrl('https://sandbox.itunes.apple.com/verifyReceipt');
-    }
+    const result = await fetchAppleReceipt(body);
 
     if (result.status !== 0) {
       return { valid: false as const, error: `Apple receipt invalid (status ${result.status})` };
@@ -6262,6 +6250,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ error: 'This App Store purchase is already linked to another account.', code: 'PURCHASE_ALREADY_LINKED' });
       }
       console.error('[IAP] Apple validate error:', error);
+      if (error instanceof AppleReceiptUnavailableError) {
+        res.setHeader('Retry-After', '30');
+        return res.status(503).json({ error: error.message, code: 'APPLE_VERIFICATION_UNAVAILABLE' });
+      }
       res.status(500).json({ error: 'Receipt validation failed' });
     }
   });
@@ -6316,6 +6308,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ error: 'This App Store purchase is already linked to another account.', code: 'PURCHASE_ALREADY_LINKED' });
       }
       console.error('[IAP] Apple restore error:', error);
+      if (error instanceof AppleReceiptUnavailableError) {
+        res.setHeader('Retry-After', '30');
+        return res.status(503).json({ error: error.message, code: 'APPLE_VERIFICATION_UNAVAILABLE' });
+      }
       res.status(500).json({ error: 'Restore failed' });
     }
   });
