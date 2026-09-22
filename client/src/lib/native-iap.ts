@@ -53,10 +53,11 @@ let _purchaseInProgress = false;
 // just one user-id-shaped key) observes launch, purchase, restore, and redeem
 // activations immediately.
 async function invalidateAccountQueries(): Promise<void> {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: ['/api/family/account'] }),
-    queryClient.invalidateQueries({ queryKey: ['/api/user'] }),
-  ]);
+  // ProtectedRoute reads /api/user; signup reads /api/family/account.
+  // Refresh the route guard first, or a verified account can redirect to the
+  // dashboard while the old user still redirects back to signup.
+  await queryClient.invalidateQueries({ queryKey: ['/api/user'] });
+  await queryClient.invalidateQueries({ queryKey: ['/api/family/account'] });
 }
 
 // Build the server validation request for a transaction based on the platform.
@@ -216,7 +217,7 @@ export async function purchaseIAP(productId: IAPProductId): Promise<void> {
             throw new Error('The store receipt does not contain an active subscription.');
           }
           await transaction.finish();
-           await invalidateAccountQueries();
+          await invalidateAccountQueries();
           settle(resolve);
         } catch (err) {
           // Keep unsuccessful transactions unfinished for restore/launch retry.

@@ -115,7 +115,15 @@ export default function FamilySignupPage() {
   useEffect(() => {
     if (!existingAccount) return;
     if (existingAccount.vpcStatus === "verified") {
-      setLocation("/family");
+      // Let the purchase/restore callback complete its success transition.
+      // Never enter a protected route while its auth cache is still pending.
+      if (iap.purchasing || iap.restoring || iap.redeeming) return;
+      if ((user as any)?.familyVpcStatus !== "verified") return;
+      if (step === 4) {
+        setStep(5);
+      } else if (step !== 5) {
+        setLocation("/family");
+      }
       return;
     }
     if (existingAccount.vpcStatus === "pending" && step === 1) {
@@ -130,7 +138,7 @@ export default function FamilySignupPage() {
         setStep(2);
       }
     }
-  }, [existingAccount, step, setLocation]);
+  }, [existingAccount, step, setLocation, user, iap.purchasing, iap.restoring, iap.redeeming]);
 
   // Auto-validate promo code when reaching step 4
   useEffect(() => {

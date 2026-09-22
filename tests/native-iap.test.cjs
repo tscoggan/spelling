@@ -8,7 +8,7 @@ const code = transformSync(readFileSync('client/src/lib/native-iap.ts', 'utf8'),
   loader: 'ts', format: 'cjs',
 }).code;
 
-function setup({ orderError, throws, active = true, validationFails = false } = {}) {
+function setup({ orderError, throws, active = true, validationFails = false, authRefresh } = {}) {
   const listeners = new Set();
   const invalidated = [];
   let orders = 0, validations = 0, finishes = 0;
@@ -32,7 +32,10 @@ function setup({ orderError, throws, active = true, validationFails = false } = 
       if (name.endsWith('/platform')) return { isNativePlatform: () => true, isAndroid: () => false };
       if (name.endsWith('/queryClient')) return {
         queryClient: {
-          async invalidateQueries(options) { invalidated.push(options.queryKey); },
+          async invalidateQueries(options) {
+            invalidated.push(options.queryKey);
+            if (options.queryKey[0] === '/api/user') await authRefresh;
+          },
         },
         apiRequest: async () => {
           validations++;
@@ -71,7 +74,7 @@ for (const plan of ['MONTHLY', 'ANNUAL']) {
     await Promise.all([s.approve(id), s.approve(id)]);
     await purchase;
     assert.deepEqual(s.counts(), { orders: 1, validations: 1, finishes: 1, listeners: 1 });
-    assert.deepEqual(normalized(s.invalidated()), [['/api/family/account'], ['/api/user']]);
+    assert.deepEqual(normalized(s.invalidated()), [['/api/user'], ['/api/family/account']]);
   });
 }
 for (const [name, options, message] of [
@@ -118,7 +121,7 @@ test('global launch/restore validation invalidates all account cache prefixes wh
   await s.api.initializeIAP();
   await s.approve(s.api.IAP_PRODUCTS.MONTHLY);
   assert.deepEqual(s.counts(), { orders: 0, validations: 1, finishes: 1, listeners: 1 });
-  assert.deepEqual(normalized(s.invalidated()), [['/api/family/account'], ['/api/user']]);
+  assert.deepEqual(normalized(s.invalidated()), [['/api/user'], ['/api/family/account']]);
 });
 
 test('global validation does not invalidate account caches for an inactive receipt', async () => {
@@ -126,4 +129,19 @@ test('global validation does not invalidate account caches for an inactive recei
   await s.api.initializeIAP();
   await s.approve(s.api.IAP_PRODUCTS.MONTHLY);
   assert.deepEqual(s.invalidated(), []);
+});
+
+test('purchase refreshes route auth before publishing verified account state', async () => {
+  let finishAuth;
+  const authRefresh = new Promise(resolve => { finishAuth = resolve; });
+  const s = setup({ authRefresh });
+  const purchase = s.api.purchaseIAP(s.api.IAP_PRODUCTS.ANNUAL);
+  await tick();
+  const approval = s.approve(s.api.IAP_PRODUCTS.ANNUAL);
+  await tick();
+  assert.deepEqual(normalized(s.invalidated()), [['/api/user']]);
+  finishAuth();
+  await approval;
+  await purchase;
+  assert.deepEqual(normalized(s.invalidated()), [['/api/user'], ['/api/family/account']]);
 });

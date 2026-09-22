@@ -46,6 +46,20 @@ activation before declaring a purchase flow fixed; confirm the final build on de
   fixed to match). Return an explicit `active` flag and only mark the family `verified` /
   promote `accountType` when active, or expired/replayed receipts grant false access.
 
+## Coordinating activation and navigation
+
+Refresh route-guard auth before exposing refreshed subscription state, and let
+an in-progress signup retain its success screen rather than auto-redirecting.
+
+**Why:** The post-purchase account refresh introduced two competing navigation
+decisions: verified billing sent signup to the dashboard while stale auth sent it
+back. Production logs showed billing refreshing before auth in a reported blank
+screen incident; the native visual symptom still needs device verification.
+
+**How to apply:** For purchase, restoration and redemption, test both refresh
+orders and retain explicit success navigation. Do not parallelize dependent
+auth and billing refreshes merely to reduce latency.
+
 ## Deploy reminder
 - Native JS changes do nothing on device until a Mac Mini `npx cap sync ios` + Xcode
   rebuild. Cannot be tested in the Replit web env (needs device + sandbox Apple account).
