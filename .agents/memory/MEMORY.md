@@ -8,6 +8,7 @@
 - [Google Play IAP](google-play-iap.md) — token-only validation, CANCELED=still-entitled, branch by platform; purchase proof = ONE account (partial-unique index + route guard, deleted-owner re-bind exception).
 - [Playground dark mode](playground-dark-mode.md) — Playground theme swaps bg + title banner via matchMedia(prefers-color-scheme), NOT the dormant .dark class.
 - [ASC offer codes](app-store-connect-offer-codes.md) — one promo string for Stripe+Apple; codes must be hyphen-free; one_time codes redeem once PER platform (not global); admin pre-creates the offer in ASC.
+- [Subscription availability](subscription-availability.md) — both monthly and annual App Store plans are intended for the United States only.
 - [drizzle push drift](drizzle-push-unrelated-drift.md) — db:push can prompt to truncate an unrelated table; for nullable adds use ALTER TABLE ADD COLUMN IF NOT EXISTS; prod DB needs the same change before shipping.
 - [Capacitor IAP redemption](capacitor-iap-redemption.md) — v13 has no store.redeem(); use adapter.presentCodeRedemptionSheet()+approved listener; verifiedReceipts always empty; gate entitlement on expiresAt>now.
 - [Username case-insensitivity](username-case-insensitive.md) — enforced in app code AND by partial functional unique index users_username_lower_active_unique on LOWER(username) WHERE active.

@@ -60,6 +60,23 @@ screen incident; the native visual symptom still needs device verification.
 orders and retain explicit success navigation. Do not parallelize dependent
 auth and billing refreshes merely to reduce latency.
 
+## Product lookup retries
+
+The installed v13 purchase library starts a ten-minute update throttle during
+initialization. Calling update immediately after missing product metadata can
+silently do nothing. Its initialize is also one-shot: concurrent calls do not
+all wait for the first native operation.
+
+**Why:** This was verified in the installed library while investigating App
+Review's unavailable-offer error. It explains a broken retry mechanism, not
+necessarily the reviewer's initial product lookup failure.
+
+**How to apply:** Share initialization work across consumers. For an explicit
+purchase attempt missing an offer, temporarily bypass the documented update
+throttle and restore it afterward. Test missing offers, not only already-loaded
+products. Check App Store configuration separately; do not promise approval
+based on mocked native tests.
+
 ## Deploy reminder
 - Native JS changes do nothing on device until a Mac Mini `npx cap sync ios` + Xcode
   rebuild. Cannot be tested in the Replit web env (needs device + sandbox Apple account).

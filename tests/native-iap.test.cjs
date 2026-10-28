@@ -8,15 +8,25 @@ const code = transformSync(readFileSync('client/src/lib/native-iap.ts', 'utf8'),
   loader: 'ts', format: 'cjs',
 }).code;
 
-function setup({ orderError, throws, active = true, validationFails = false, authRefresh } = {}) {
+function setup({ orderError, throws, active = true, validationFails = false, authRefresh, initializeWait, missingOffer = false, refreshFails = false, unavailable = false } = {}) {
   const listeners = new Set();
   const invalidated = [];
   let orders = 0, validations = 0, finishes = 0;
+  let initializations = 0, updates = 0;
+  let loaded = !missingOffer;
   const store = {
-    register() {}, error() {}, async initialize() {},
+    register() {}, error() {},
+    async initialize() { initializations++; await initializeWait; },
+    minTimeBetweenUpdates: 600000,
+    async update() {
+      updates++;
+      if (refreshFails) throw new Error('Store offline');
+      // Simulate v13 throttling immediately after initialize.
+      if (store.minTimeBetweenUpdates === 0 && !unavailable) loaded = true;
+    },
     when() { return { approved(cb) { listeners.add(cb); } }; },
     off(cb) { listeners.delete(cb); },
-    get() { return { offers: [{ order() {
+    get() { if (!loaded) return undefined; return { offers: [{ order() {
       orders++;
       if (throws) throw new Error('Native bridge failed');
       return Promise.resolve(orderError);
@@ -51,6 +61,7 @@ function setup({ orderError, throws, active = true, validationFails = false, aut
     api: context.module.exports,
     counts: () => ({ orders, validations, finishes, listeners: listeners.size }),
     invalidated: () => invalidated,
+    loading: () => ({ initializations, updates, interval: store.minTimeBetweenUpdates }),
     async approve(id, receipt = true) {
       const transaction = {
         products: [{ id }], parentReceipt: receipt ? { appStoreReceipt: 'test-receipt' } : {},
@@ -144,4 +155,46 @@ test('purchase refreshes route auth before publishing verified account state', a
   await approval;
   await purchase;
   assert.deepEqual(normalized(s.invalidated()), [['/api/user'], ['/api/family/account']]);
+});
+
+test('concurrent initialization callers wait for a single native operation', async () => {
+  let ready;
+  const initializeWait = new Promise(resolve => { ready = resolve; });
+  const s = setup({ initializeWait });
+  let secondFinished = false;
+  const first = s.api.initializeIAP();
+  const second = s.api.initializeIAP().then(() => { secondFinished = true; });
+  await tick();
+  assert.equal(s.loading().initializations, 1);
+  assert.equal(secondFinished, false);
+  ready();
+  await Promise.all([first, second]);
+});
+
+for (const plan of ['MONTHLY', 'ANNUAL']) {
+  test(`${plan}: missing initial offer bypasses refresh throttle and restores it`, async () => {
+    const s = setup({ missingOffer: true });
+    const purchase = s.api.purchaseIAP(s.api.IAP_PRODUCTS[plan]);
+    await tick();
+    assert.deepEqual(s.loading(), { initializations: 1, updates: 1, interval: 600000 });
+    assert.equal(s.counts().orders, 1);
+    await s.approve(s.api.IAP_PRODUCTS[plan]);
+    await purchase;
+  });
+}
+
+test('failed product refresh restores throttle, reports error, and allows retry', async () => {
+  const s = setup({ missingOffer: true, refreshFails: true });
+  await assert.rejects(s.api.purchaseIAP(s.api.IAP_PRODUCTS.MONTHLY), /Could not reload/);
+  assert.equal(s.loading().interval, 600000);
+  assert.equal(s.counts().orders, 0);
+  await assert.rejects(s.api.purchaseIAP(s.api.IAP_PRODUCTS.MONTHLY), /Could not reload/);
+  assert.equal(s.loading().updates, 2);
+});
+
+test('unavailable product never starts payment or grants access', async () => {
+  const s = setup({ missingOffer: true, unavailable: true });
+  await assert.rejects(s.api.purchaseIAP(s.api.IAP_PRODUCTS.MONTHLY), /couldn't load this subscription/);
+  assert.deepEqual(s.counts(), { orders: 0, validations: 0, finishes: 0, listeners: 1 });
+  assert.equal(s.loading().interval, 600000);
 });

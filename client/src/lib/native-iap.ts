@@ -46,6 +46,7 @@ function getStore(): any | null {
 }
 
 let _initialized = false;
+let _initialization: Promise<void> | null = null;
 let _purchaseInProgress = false;
 
 // Receipt validation updates both the family subscription and the authenticated
@@ -89,6 +90,7 @@ function buildValidatePayload(
 // ── Initialize the IAP store ─────────────────────────────────────────────────
 export async function initializeIAP(): Promise<void> {
   if (!isNativePlatform() || _initialized) return;
+  if (_initialization) return _initialization;
 
   const store = getStore();
   if (!store) {
@@ -96,6 +98,13 @@ export async function initializeIAP(): Promise<void> {
     return;
   }
 
+  // The plugin's initialize is one-shot. Concurrent callers must await the
+  // same operation, not mistake its second (empty) result for readiness.
+  _initialization = initializeStore(store);
+  return _initialization;
+}
+
+async function initializeStore(store: any): Promise<void> {
   const { ProductType, Platform } = window.CdvPurchase!;
 
   // Pick the store for the current device: Google Play on Android, Apple App
@@ -122,7 +131,10 @@ export async function initializeIAP(): Promise<void> {
   // Validate owned subscriptions server-side on launch and power restore/redeem.
   ensureGlobalApprovedHandler(store);
 
-  await store.initialize([storePlatform]);
+  const errors = await store.initialize([storePlatform]);
+  for (const error of errors ?? []) {
+    console.warn('[IAP] initialization error', error?.code, error?.message);
+  }
   _initialized = true;
 }
 
@@ -134,7 +146,19 @@ export async function initializeIAP(): Promise<void> {
 async function waitForProductOffer(store: any, productId: string, timeoutMs = 6000): Promise<any> {
   let product = store.get(productId);
   if (product?.offers?.[0]) return product;
-  try { await store.update(); } catch { /* ignore refresh errors */ }
+  // initialize() also starts the plugin's ten-minute update throttle. Bypass
+  // it ONLY for this explicit purchase attempt with a missing offer, then
+  // restore the default even if the native refresh rejects.
+  const previousInterval = store.minTimeBetweenUpdates;
+  try {
+    store.minTimeBetweenUpdates = 0;
+    await store.update();
+  } catch (error) {
+    console.warn('[IAP] product refresh failed', productId, error);
+    throw new Error('Could not reload subscriptions from the store. Please try again.');
+  } finally {
+    store.minTimeBetweenUpdates = previousInterval;
+  }
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     product = store.get(productId);
@@ -177,8 +201,9 @@ export async function purchaseIAP(productId: IAPProductId): Promise<void> {
   // refresh) before giving up rather than failing on the first read.
   const product = await waitForProductOffer(store, productId);
   if (!product?.offers?.[0]) {
+    console.warn('[IAP] offer unavailable after refresh', productId);
     throw new Error(
-      "This subscription isn't available from the App Store yet. Make sure you're signed in to your Apple ID, then try again in a moment.",
+      "The store couldn't load this subscription. Please try again. If it continues, contact support.",
     );
   }
 
